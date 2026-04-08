@@ -16,13 +16,10 @@ class UnitModelTest(TestCase):
     def test_create_unit(self):
         """测试创建单位"""
         unit = Unit.objects.create(
-            name='千克',
-            symbol='kg',
-            description='重量单位'
+            name='千克'
         )
         
         self.assertEqual(unit.name, '千克')
-        self.assertEqual(unit.symbol, 'kg')
         self.assertTrue(unit.is_active)
     
     def test_unit_str(self):
@@ -34,20 +31,26 @@ class UnitModelTest(TestCase):
 class CategoryModelTest(TestCase):
     """品类模型测试"""
     
+    def setUp(self):
+        """测试前准备"""
+        self.unit = Unit.objects.create(name='支')
+    
     def test_create_category(self):
         """测试创建品类"""
         category = Category.objects.create(
             name='办公用品',
-            code='BGWP',
-            description='办公相关物品'
+            unit=self.unit
         )
         
         self.assertEqual(category.name, '办公用品')
-        self.assertEqual(category.code, 'BGWP')
+        self.assertEqual(category.unit, self.unit)
     
     def test_category_str(self):
         """测试品类字符串表示"""
-        category = Category.objects.create(name='电子设备')
+        category = Category.objects.create(
+            name='电子设备',
+            unit=self.unit
+        )
         self.assertEqual(str(category), '电子设备')
 
 
@@ -56,14 +59,14 @@ class VarietyModelTest(TestCase):
     
     def setUp(self):
         """测试前准备"""
-        self.category = Category.objects.create(name='办公用品')
+        self.unit = Unit.objects.create(name='支')
+        self.category = Category.objects.create(name='办公用品', unit=self.unit)
     
     def test_create_variety(self):
         """测试创建品种"""
         variety = Variety.objects.create(
             category=self.category,
-            name='笔类',
-            code='BL'
+            name='笔类'
         )
         
         self.assertEqual(variety.category, self.category)
@@ -84,18 +87,17 @@ class GoodsModelTest(TestCase):
     
     def setUp(self):
         """测试前准备"""
-        self.category = Category.objects.create(name='办公用品')
+        self.unit = Unit.objects.create(name='支')
+        self.category = Category.objects.create(name='办公用品', unit=self.unit)
         self.variety = Variety.objects.create(
             category=self.category,
             name='笔类'
         )
-        self.unit = Unit.objects.create(name='支')
     
     def test_create_goods(self):
         """测试创建货物"""
         goods = Goods.objects.create(
             variety=self.variety,
-            unit=self.unit,
             name='圆珠笔',
             code='YZB001',
             quantity=100,
@@ -110,7 +112,6 @@ class GoodsModelTest(TestCase):
         """测试货物预警"""
         goods = Goods.objects.create(
             variety=self.variety,
-            unit=self.unit,
             name='铅笔',
             code='QB001',
             quantity=5,
@@ -123,7 +124,6 @@ class GoodsModelTest(TestCase):
         """测试货物字符串表示"""
         goods = Goods.objects.create(
             variety=self.variety,
-            unit=self.unit,
             name='钢笔',
             code='GB001'
         )
@@ -146,25 +146,23 @@ class UnitAPITest(APITestCase):
     
     def test_list_units(self):
         """测试获取单位列表"""
-        Unit.objects.create(name='千克', symbol='kg')
-        Unit.objects.create(name='米', symbol='m')
+        Unit.objects.create(name='千克')
+        Unit.objects.create(name='米')
         
         response = self.client.get(self.url)
         
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         data = response.json()
         self.assertTrue(data['success'])
-        self.assertEqual(len(data['data']), 2)
+        self.assertEqual(len(data['data']['list']), 2)
     
     def test_create_unit(self):
         """测试创建单位"""
         response = self.client.post(self.url, {
-            'name': '升',
-            'symbol': 'L',
-            'description': '容量单位'
+            'name': '升'
         }, format='json')
         
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
         data = response.json()
         self.assertTrue(data['success'])
         self.assertEqual(data['data']['name'], '升')
@@ -178,18 +176,6 @@ class UnitAPITest(APITestCase):
         }, format='json')
         
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-    
-    def test_update_unit(self):
-        """测试更新单位"""
-        unit = Unit.objects.create(name='千克', symbol='kg')
-        
-        response = self.client.put(f'{self.url}{unit.id}/', {
-            'symbol': 'KG'
-        }, format='json')
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        unit.refresh_from_db()
-        self.assertEqual(unit.symbol, 'KG')
     
     def test_delete_unit(self):
         """测试删除单位"""
@@ -213,28 +199,29 @@ class CategoryAPITest(APITestCase):
         )
         self.token = generate_token(self.user)
         self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {self.token}')
+        self.unit = Unit.objects.create(name='支')
         self.url = '/api/categories/'
     
     def test_list_categories(self):
         """测试获取品类列表"""
-        Category.objects.create(name='办公用品')
-        Category.objects.create(name='电子设备')
+        Category.objects.create(name='办公用品', unit=self.unit)
+        Category.objects.create(name='电子设备', unit=self.unit)
         
         response = self.client.get(self.url)
         
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         data = response.json()
         self.assertTrue(data['success'])
-        self.assertEqual(len(data['data']), 2)
+        self.assertEqual(len(data['data']['list']), 2)
     
     def test_create_category(self):
         """测试创建品类"""
         response = self.client.post(self.url, {
             'name': '劳保用品',
-            'code': 'LBYP'
+            'unit': self.unit.id
         }, format='json')
         
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
         data = response.json()
         self.assertTrue(data['success'])
 
@@ -252,19 +239,18 @@ class GoodsAPITest(APITestCase):
         self.token = generate_token(self.user)
         self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {self.token}')
         
-        self.category = Category.objects.create(name='办公用品')
+        self.unit = Unit.objects.create(name='支')
+        self.category = Category.objects.create(name='办公用品', unit=self.unit)
         self.variety = Variety.objects.create(
             category=self.category,
             name='笔类'
         )
-        self.unit = Unit.objects.create(name='支')
         self.url = '/api/goods/'
     
     def test_list_goods(self):
         """测试获取货物列表"""
         Goods.objects.create(
             variety=self.variety,
-            unit=self.unit,
             name='圆珠笔',
             code='YZB001'
         )
@@ -280,13 +266,12 @@ class GoodsAPITest(APITestCase):
         """测试创建货物"""
         response = self.client.post(self.url, {
             'variety': self.variety.id,
-            'unit': self.unit.id,
             'name': '钢笔',
             'code': 'GB001',
             'warning_threshold': 10
         }, format='json')
         
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
         data = response.json()
         self.assertTrue(data['success'])
 
@@ -304,15 +289,14 @@ class StockInAPITest(APITestCase):
         self.token = generate_token(self.user)
         self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {self.token}')
         
-        self.category = Category.objects.create(name='办公用品')
+        self.unit = Unit.objects.create(name='支')
+        self.category = Category.objects.create(name='办公用品', unit=self.unit)
         self.variety = Variety.objects.create(
             category=self.category,
             name='笔类'
         )
-        self.unit = Unit.objects.create(name='支')
         self.goods = Goods.objects.create(
             variety=self.variety,
-            unit=self.unit,
             name='圆珠笔',
             code='YZB001',
             quantity=0
@@ -328,7 +312,7 @@ class StockInAPITest(APITestCase):
             'supplier': '供应商A'
         }, format='json')
         
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
         
         # 验证库存更新
         self.goods.refresh_from_db()
@@ -357,15 +341,14 @@ class StockOutAPITest(APITestCase):
         self.token = generate_token(self.user)
         self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {self.token}')
         
-        self.category = Category.objects.create(name='办公用品')
+        self.unit = Unit.objects.create(name='支')
+        self.category = Category.objects.create(name='办公用品', unit=self.unit)
         self.variety = Variety.objects.create(
             category=self.category,
             name='笔类'
         )
-        self.unit = Unit.objects.create(name='支')
         self.goods = Goods.objects.create(
             variety=self.variety,
-            unit=self.unit,
             name='圆珠笔',
             code='YZB001',
             quantity=100
@@ -381,7 +364,7 @@ class StockOutAPITest(APITestCase):
             'receiver_dept': '办公室'
         }, format='json')
         
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
         data = response.json()
         self.assertEqual(data['data']['status'], 'pending')
     
@@ -409,15 +392,14 @@ class ApprovalAPITest(APITestCase):
         self.token = generate_token(self.user)
         self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {self.token}')
         
-        self.category = Category.objects.create(name='办公用品')
+        self.unit = Unit.objects.create(name='支')
+        self.category = Category.objects.create(name='办公用品', unit=self.unit)
         self.variety = Variety.objects.create(
             category=self.category,
             name='笔类'
         )
-        self.unit = Unit.objects.create(name='支')
         self.goods = Goods.objects.create(
             variety=self.variety,
-            unit=self.unit,
             name='圆珠笔',
             code='YZB001',
             quantity=100
@@ -468,3 +450,64 @@ class ApprovalAPITest(APITestCase):
         # 验证库存未变
         self.goods.refresh_from_db()
         self.assertEqual(self.goods.quantity, 100)
+
+
+class WarningTest(TestCase):
+    """预警测试"""
+    
+    def setUp(self):
+        """测试前准备"""
+        self.unit = Unit.objects.create(name='支')
+        self.category = Category.objects.create(name='办公用品', unit=self.unit)
+        self.variety = Variety.objects.create(
+            category=self.category,
+            name='笔类'
+        )
+    
+    def test_low_stock_warning_created(self):
+        """测试库存不足时创建预警"""
+        from .services import check_stock_warning
+        
+        goods = Goods.objects.create(
+            variety=self.variety,
+            name='圆珠笔',
+            code='YZB001',
+            quantity=5,
+            warning_threshold=10
+        )
+        
+        check_stock_warning(goods)
+        
+        warning = Warning.objects.filter(goods=goods, type='low_stock').first()
+        self.assertIsNotNone(warning)
+        self.assertFalse(warning.is_read)
+    
+    def test_warning_cleared_when_stock_sufficient(self):
+        """测试库存充足时清除预警"""
+        from .services import check_stock_warning, check_and_clear_warning
+        
+        goods = Goods.objects.create(
+            variety=self.variety,
+            name='圆珠笔',
+            code='YZB001',
+            quantity=5,
+            warning_threshold=10
+        )
+        
+        # 创建预警
+        Warning.objects.create(
+            goods=goods,
+            type='low_stock',
+            message='库存不足',
+            is_read=False
+        )
+        
+        # 库存增加
+        goods.quantity = 20
+        goods.save()
+        
+        # 检查预警
+        check_and_clear_warning(goods)
+        
+        warning = Warning.objects.filter(goods=goods, type='low_stock').first()
+        self.assertTrue(warning.is_read)

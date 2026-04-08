@@ -18,6 +18,12 @@ from .serializers import (
     GoodsSerializer, StockInSerializer, StockOutSerializer,
     WarningSerializer, ApprovalSerializer
 )
+from .services import (
+    create_stock_in,
+    create_stock_out_request,
+    approve_stock_out,
+    reject_stock_out
+)
 
 logger = logging.getLogger('apps')
 
@@ -578,12 +584,71 @@ class GoodsListView(APIView):
     permission_classes = [IsAuthenticated]
     
     def get(self, request):
+        """获取货物列表"""
+        queryset = Goods.objects.select_related(
+            'variety', 'variety__category', 'variety__category__unit'
+        ).all().order_by('-created_at')
+        
+        page = int(request.query_params.get('page', 1))
+        page_size = int(request.query_params.get('page_size', 10))
+        start = (page - 1) * page_size
+        end = start + page_size
+        
+        total = queryset.count()
+        goods = queryset[start:end]
+        
+        serializer = GoodsSerializer(goods, many=True)
+        
         return success_response(data={
-            'list': [],
-            'total': 0,
-            'page': 1,
-            'page_size': 10
+            'list': serializer.data,
+            'total': total,
+            'page': page,
+            'page_size': page_size
         })
+    
+    def post(self, request):
+        """创建货物"""
+        try:
+            variety_id = request.data.get('variety')
+            name = request.data.get('name')
+            code = request.data.get('code')
+            specification = request.data.get('specification', '')
+            quantity = request.data.get('quantity', 0)
+            warning_threshold = request.data.get('warning_threshold', 10)
+            location = request.data.get('location', '')
+            remark = request.data.get('remark', '')
+            
+            if not variety_id:
+                return error_response(message='请选择品种')
+            if not name:
+                return error_response(message='请输入货物名称')
+            if not code:
+                return error_response(message='请输入货物编码')
+            
+            if Goods.objects.filter(code=code).exists():
+                return error_response(message='货物编码已存在')
+            
+            variety = Variety.objects.get(pk=variety_id)
+            
+            goods = Goods.objects.create(
+                variety=variety,
+                name=name,
+                code=code,
+                specification=specification,
+                quantity=quantity,
+                warning_threshold=warning_threshold,
+                location=location,
+                remark=remark
+            )
+            
+            logger.info(f"User {request.user.username} created goods {goods.name}")
+            
+            return success_response(data=GoodsSerializer(goods).data, message='创建成功')
+        except Variety.DoesNotExist:
+            return error_response(message='品种不存在')
+        except Exception as e:
+            logger.error(f"Create goods error: {e}")
+            return error_response(message='创建失败')
 
 
 class StockInListView(APIView):
@@ -591,12 +656,70 @@ class StockInListView(APIView):
     permission_classes = [IsAuthenticated]
     
     def get(self, request):
+        """获取入库记录列表"""
+        queryset = StockIn.objects.select_related(
+            'goods', 'operator'
+        ).all().order_by('-stock_in_time')
+        
+        page = int(request.query_params.get('page', 1))
+        page_size = int(request.query_params.get('page_size', 10))
+        start = (page - 1) * page_size
+        end = start + page_size
+        
+        total = queryset.count()
+        stock_ins = queryset[start:end]
+        
+        serializer = StockInSerializer(stock_ins, many=True)
+        
         return success_response(data={
-            'list': [],
-            'total': 0,
-            'page': 1,
-            'page_size': 10
+            'list': serializer.data,
+            'total': total,
+            'page': page,
+            'page_size': page_size
         })
+    
+    def post(self, request):
+        """创建入库记录"""
+        try:
+            goods_id = request.data.get('goods')
+            quantity = request.data.get('quantity')
+            batch_no = request.data.get('batch_no', '')
+            supplier = request.data.get('supplier', '')
+            remark = request.data.get('remark', '')
+            
+            if not goods_id:
+                return error_response(message='请选择货物')
+            if not quantity:
+                return error_response(message='请输入入库数量')
+            
+            try:
+                quantity = float(quantity)
+            except (TypeError, ValueError):
+                return error_response(message='入库数量必须是数字')
+            
+            if quantity <= 0:
+                return error_response(message='入库数量必须大于0')
+            
+            stock_in = create_stock_in(
+                goods_id=goods_id,
+                quantity=quantity,
+                operator=request.user,
+                batch_no=batch_no,
+                supplier=supplier,
+                remark=remark
+            )
+            
+            return success_response(
+                data=StockInSerializer(stock_in).data,
+                message='入库成功'
+            )
+        except Goods.DoesNotExist:
+            return error_response(message='货物不存在')
+        except ValueError as e:
+            return error_response(message=str(e))
+        except Exception as e:
+            logger.error(f"Create stock in error: {e}")
+            return error_response(message='入库失败')
 
 
 class StockOutListView(APIView):
@@ -604,12 +727,72 @@ class StockOutListView(APIView):
     permission_classes = [IsAuthenticated]
     
     def get(self, request):
+        """获取出库记录列表"""
+        queryset = StockOut.objects.select_related(
+            'goods', 'operator'
+        ).all().order_by('-created_at')
+        
+        page = int(request.query_params.get('page', 1))
+        page_size = int(request.query_params.get('page_size', 10))
+        start = (page - 1) * page_size
+        end = start + page_size
+        
+        total = queryset.count()
+        stock_outs = queryset[start:end]
+        
+        serializer = StockOutSerializer(stock_outs, many=True)
+        
         return success_response(data={
-            'list': [],
-            'total': 0,
-            'page': 1,
-            'page_size': 10
+            'list': serializer.data,
+            'total': total,
+            'page': page,
+            'page_size': page_size
         })
+    
+    def post(self, request):
+        """创建出库申请"""
+        try:
+            goods_id = request.data.get('goods')
+            quantity = request.data.get('quantity')
+            receiver = request.data.get('receiver')
+            receiver_dept = request.data.get('receiver_dept', '')
+            remark = request.data.get('remark', '')
+            
+            if not goods_id:
+                return error_response(message='请选择货物')
+            if not quantity:
+                return error_response(message='请输入出库数量')
+            if not receiver:
+                return error_response(message='请输入领用人')
+            
+            try:
+                quantity = float(quantity)
+            except (TypeError, ValueError):
+                return error_response(message='出库数量必须是数字')
+            
+            if quantity <= 0:
+                return error_response(message='出库数量必须大于0')
+            
+            stock_out, approval = create_stock_out_request(
+                goods_id=goods_id,
+                quantity=quantity,
+                operator=request.user,
+                receiver=receiver,
+                receiver_dept=receiver_dept,
+                remark=remark
+            )
+            
+            return success_response(
+                data=StockOutSerializer(stock_out).data,
+                message='出库申请已提交，等待审批'
+            )
+        except Goods.DoesNotExist:
+            return error_response(message='货物不存在')
+        except ValueError as e:
+            return error_response(message=str(e))
+        except Exception as e:
+            logger.error(f"Create stock out error: {e}")
+            return error_response(message='出库申请失败')
 
 
 class WarningListView(APIView):
@@ -617,12 +800,43 @@ class WarningListView(APIView):
     permission_classes = [IsAuthenticated]
     
     def get(self, request):
+        """获取预警记录列表"""
+        queryset = Warning.objects.select_related(
+            'goods'
+        ).all().order_by('-created_at')
+        
+        is_read = request.query_params.get('is_read')
+        if is_read is not None:
+            queryset = queryset.filter(is_read=is_read.lower() == 'true')
+        
+        page = int(request.query_params.get('page', 1))
+        page_size = int(request.query_params.get('page_size', 10))
+        start = (page - 1) * page_size
+        end = start + page_size
+        
+        total = queryset.count()
+        warnings = queryset[start:end]
+        
+        serializer = WarningSerializer(warnings, many=True)
+        
         return success_response(data={
-            'list': [],
-            'total': 0,
-            'page': 1,
-            'page_size': 10
+            'list': serializer.data,
+            'total': total,
+            'page': page,
+            'page_size': page_size
         })
+    
+    def put(self, request):
+        """批量标记为已读"""
+        ids = request.data.get('ids', [])
+        if not ids:
+            return error_response(message='请选择要标记的预警记录')
+        
+        updated_count = Warning.objects.filter(id__in=ids).update(is_read=True)
+        
+        logger.info(f"User {request.user.username} marked {updated_count} warnings as read")
+        
+        return success_response(message=f'成功标记 {updated_count} 条预警为已读')
 
 
 class ApprovalListView(APIView):
@@ -630,9 +844,84 @@ class ApprovalListView(APIView):
     permission_classes = [IsAuthenticated]
     
     def get(self, request):
+        """获取审批记录列表"""
+        queryset = Approval.objects.select_related(
+            'stock_out', 'stock_out__goods', 'approver'
+        ).all().order_by('-created_at')
+        
+        status = request.query_params.get('status')
+        if status:
+            queryset = queryset.filter(status=status)
+        
+        page = int(request.query_params.get('page', 1))
+        page_size = int(request.query_params.get('page_size', 10))
+        start = (page - 1) * page_size
+        end = start + page_size
+        
+        total = queryset.count()
+        approvals = queryset[start:end]
+        
+        serializer = ApprovalSerializer(approvals, many=True)
+        
         return success_response(data={
-            'list': [],
-            'total': 0,
-            'page': 1,
-            'page_size': 10
+            'list': serializer.data,
+            'total': total,
+            'page': page,
+            'page_size': page_size
         })
+
+
+class ApprovalDetailView(APIView):
+    """审批详情视图"""
+    permission_classes = [IsAuthenticated]
+    
+    def get(self, request, pk):
+        """获取审批详情"""
+        try:
+            approval = Approval.objects.select_related(
+                'stock_out', 'stock_out__goods', 'approver'
+            ).get(pk=pk)
+        except Approval.DoesNotExist:
+            return error_response(message='审批记录不存在', code=404)
+        
+        serializer = ApprovalSerializer(approval)
+        return success_response(data=serializer.data)
+    
+    def put(self, request, pk):
+        """处理审批（通过/拒绝）"""
+        try:
+            action = request.data.get('action')
+            remark = request.data.get('remark', '')
+            
+            if not action:
+                return error_response(message='请指定审批操作')
+            
+            if action not in ['approve', 'reject']:
+                return error_response(message='无效的审批操作')
+            
+            if action == 'approve':
+                approval = approve_stock_out(
+                    approval_id=pk,
+                    approver=request.user,
+                    remark=remark
+                )
+                message = '审批通过'
+            else:
+                approval = reject_stock_out(
+                    approval_id=pk,
+                    approver=request.user,
+                    remark=remark
+                )
+                message = '审批拒绝'
+            
+            return success_response(
+                data=ApprovalSerializer(approval).data,
+                message=message
+            )
+        except Approval.DoesNotExist:
+            return error_response(message='审批记录不存在', code=404)
+        except ValueError as e:
+            return error_response(message=str(e))
+        except Exception as e:
+            logger.error(f"Approval error: {e}")
+            return error_response(message='审批操作失败')
